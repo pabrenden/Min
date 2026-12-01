@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dukketeater VR</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 18px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; background: #15171c; color: #e8e8ea; }
+  main { max-width: 820px; margin: 0 auto; padding: 24px 18px 60px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  .sub { color: #9aa0ab; margin: 0 0 20px; }
+  section { background: #1e2129; border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
+  h2 { font-size: 17px; margin: 0 0 10px; color: #b9c2d6; font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button { font: inherit; background: #2f6fed; color: #fff; border: 0; border-radius: 10px; padding: 12px 18px; cursor: pointer; }
+  button.sec { background: #343947; }
+  button:disabled { opacity: .4; cursor: default; }
+  .field { display: grid; grid-template-columns: 170px 1fr; gap: 10px; align-items: center; margin: 8px 0; }
+  select { font: inherit; background: #2a2e38; color: #e8e8ea; border: 1px solid #3a4050; border-radius: 8px; padding: 6px 8px; }
+  label.chk { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
+  input[type=checkbox] { width: 22px; height: 22px; }
+  #status { color: #f3c969; min-height: 1.4em; margin: 6px 0 0; }
+  .hint { color: #9aa0ab; font-size: 15px; }
+  ul { margin: 6px 0 0; padding-left: 22px; }
+  li { margin: 3px 0; }
+  kbd { background: #343947; border-radius: 5px; padding: 1px 6px; font-size: 14px; }
+  #screen canvas { display: block; width: 100% !important; height: auto !important; border-radius: 10px; background: #000; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<main>
+  <h1>Dukketeater VR</h1>
+  <p class="sub">Styr en figur med hode, munn, øyne og hånd på en liten teaterscene. Ta opp forestillingen og lag video av den.</p>
+
+  <section>
+    <h2>1 · Figurer og scene</h2>
+    <div class="field"><span>Spillemåte</span>
+      <select id="mode"><option value="one">Én figur: hode og hånd</option><option value="two">To figurer: én per hånd</option></select></div>
+    <div class="field"><span>Hodehånd</span>
+      <select id="headHand"><option value="right">Høyre</option><option value="left">Venstre</option></select></div>
+    <div class="field"><span>Figur 1</span><select id="ch0"></select></div>
+    <div class="field"><span>Figur 2</span><select id="ch1"></select></div>
+    <p class="hint">Med én figur styrer hodehånden hodet og den andre hånden figurens hånd. Figur 2 og «to figurer» gir ett hode per hånd (figur 1 på venstre).</p>
+    <div class="field"><span>Bakteppe</span>
+      <select id="backdrop"><option value="eng">Eng</option><option value="natt">Natt</option><option value="floyel">Rød fløyel</option></select></div>
+  </section>
+
+  <section>
+    <h2>2 · Opptak</h2>
+    <div class="row"><button id="mic" class="sec">Slå på mikrofon</button><span id="micInfo" class="hint">Uten mikrofon tas bare bevegelsene opp.</span></div>
+    <label class="chk"><input type="checkbox" id="auto"> Start opptak automatisk når VR starter (trengs med håndsporing, som ikke har knapper)</label>
+  </section>
+
+  <section>
+    <h2>3 · Start</h2>
+    <div class="row">
+      <button id="vr" disabled>Start i VR</button>
+      <button id="ar" disabled>Start med passthrough</button>
+    </div>
+    <p id="status"></p>
+    <ul class="hint">
+      <li>Scenen settes opp foran deg. Rett fram, bak sceneåpningen, henger et stort «speil» som viser det publikum ser.</li>
+      <li><b>Hodehånden:</b> <kbd>avtrekker</kbd> åpner munnen, <kbd>spak</kbd> styrer øynene, <kbd>grep</kbd> lukker dem. Den andre kontrolleren er figurens hånd. <kbd>A</kbd>/<kbd>X</kbd> bytter figur.</li>
+      <li><kbd>B</kbd> (høyre) starter og stopper opptak. <kbd>Y</kbd> (venstre) spiller av. <kbd>Venstre spakklikk</kbd> flytter scenen foran deg. <kbd>Høyre spakklikk</kbd> slår speilet av og på.</li>
+      <li><b>Uten kontrollere (håndsporing):</b> fingrene er overkjeven og tommelen underkjeven. Øynene kan da ikke styres.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>4 · Forestilling</h2>
+    <div id="screen"></div>
+    <p id="takeInfo" class="hint"></p>
+    <div class="row">
+      <button id="play" disabled>Spill av</button>
+      <button id="video" disabled>Lag video</button>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+import * as THREE from 'three';
+
+const $ = id => document.getElementById(id);
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+const settings = Object.assign({ mode: 'one', headHand: 'right', chars: [0, 1], backdrop: 'eng', auto: false, monitor: true }, LS.get('dt_settings', {}));
+const saveSettings = () => LS.set('dt_settings', settings);
+function setStatus(t) { $('status').textContent = t || ''; }
+
+// ---------- lagring av opptak (IndexedDB) ----------
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open('dukketeater', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function dbSet(k, v) { const d = await idb(); return new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); }
+async function dbGet(k) { const d = await idb(); return new Promise((res, rej) => { const r = d.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+
+// ---------- renderer og scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(1);
+renderer.setSize(1280, 720, false);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+$('screen').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const BG_AUD = new THREE.Color(0x0c0c12);
+let bgXR = new THREE.Color(0x1b1d24);
+const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.01, 50);
+scene.add(camera);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x6a5a50, 1.5));
+const sun = new THREE.DirectionalLight(0xfff2dd, 2.0); scene.add(sun);
+const rim = new THREE.DirectionalLight(0xbfd4ff, 1.2);
+
+// Scenen: brukeren står i origo og ser mot -z. Publikum sitter på -z-siden. y = 0 er spillekanten.
+const stage = new THREE.Group(); scene.add(stage);
+sun.position.set(0.7, 1.4, -2); stage.add(sun); stage.add(sun.target); sun.target.position.set(0, 0.2, -0.4);
+rim.position.set(-0.6, 1.2, 0.8); stage.add(rim); stage.add(rim.target); rim.target.position.set(0, 0.2, -0.4);
+const std = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 });
+const box = (w, h, d, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); stage.add(m); return m; };
+const wall = std(0x6d1f2c), wood = std(0x9a6a3a), drape = std(0xa3162a), gold = std(0xd9a441);
+box(1.5, 1.2, 0.04, wall, 0, -0.6, -0.55);
+box(1.1, 0.03, 0.1, wood, 0, 0, -0.55);
+box(0.25, 0.55, 0.04, wall, -0.625, 0.275, -0.55);
+box(0.25, 0.55, 0.04, wall, 0.625, 0.275, -0.55);
+box(1.5, 0.25, 0.04, wall, 0, 0.675, -0.55);
+box(0.14, 0.55, 0.03, drape, -0.47, 0.275, -0.58);
+box(0.14, 0.55, 0.03, drape, 0.47, 0.275, -0.58);
+box(1.0, 0.08, 0.03, gold, 0, 0.52, -0.58);
+
+// bakteppe: synlig bare fra publikumssiden, så du ser gjennom det bakfra
+const bdCanvas = document.createElement('canvas'); bdCanvas.width = 1024; bdCanvas.height = 704;
+const bdTex = new THREE.CanvasTexture(bdCanvas); bdTex.colorSpace = THREE.SRGBColorSpace;
+const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.1), new THREE.MeshBasicMaterial({ map: bdTex }));
+backdrop.position.set(0, 0.3, -0.12); backdrop.rotation.y = Math.PI; stage.add(backdrop);
+function drawBackdrop() {
+  const c = bdCanvas.getContext('2d'), W = 1024, H = 704;
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  if (settings.backdrop === 'floyel') {
+    for (let x = 0; x < W; x += 64) { const g = c.createLinearGradient(x, 0, x + 64, 0); g.addColorStop(0, '#5a0d18'); g.addColorStop(0.5, '#a3162a'); g.addColorStop(1, '#5a0d18'); c.fillStyle = g; c.fillRect(x, 0, 64, H); }
+  } else {
+    const night = settings.backdrop === 'natt';
+    const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, night ? '#0b1030' : '#7ec8f2'); g.addColorStop(1, night ? '#27306a' : '#e6f6ff'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+    if (night) { c.fillStyle = '#fff'; for (let i = 0; i < 120; i++) { c.globalAlpha = 0.4 + rnd() * 0.6; c.beginPath(); c.arc(rnd() * W, rnd() * H * 0.7, 1 + rnd() * 2, 0, 7); c.fill(); } c.globalAlpha = 1; }
+    c.fillStyle = night ? '#f4f1d0' : '#ffd84a'; c.beginPath(); c.arc(790, 150, 60, 0, 7); c.fill();
+    c.fillStyle = night ? '#16233f' : '#6dbb5a'; c.beginPath(); c.ellipse(260, 720, 520, 260, 0, 0, 7); c.fill();
+    c.fillStyle = night ? '#101a30' : '#4da447'; c.beginPath(); c.ellipse(800, 760, 560, 250, 0, 0, 7); c.fill();
+    if (!night) for (let i = 0; i < 40; i++) { c.fillStyle = ['#fff', '#ffd84a', '#ff7fa8'][i % 3]; c.beginPath(); c.arc(rnd() * W, 560 + rnd() * 130, 5, 0, 7); c.fill(); }
+  }
+  bdTex.needsUpdate = true;
+}
+drawBackdrop();
+
+// publikumskamera og «speil»
+const audCam = new THREE.PerspectiveCamera(28, 16 / 9, 0.05, 20);
+audCam.position.set(0, 0.28, -2.0); audCam.rotation.y = Math.PI; stage.add(audCam);
+const rt = new THREE.WebGLRenderTarget(960, 540);
+const monitor = new THREE.Mesh(new THREE.PlaneGeometry(1.28, 0.72), new THREE.MeshBasicMaterial({ map: rt.texture, side: THREE.DoubleSide }));
+monitor.position.set(0, 0.3, -1.7); monitor.scale.x = -1; stage.add(monitor);
+const boardCanvas = document.createElement('canvas'); boardCanvas.width = 1024; boardCanvas.height = 400;
+const boardTex = new THREE.CanvasTexture(boardCanvas); boardTex.colorSpace = THREE.SRGBColorSpace;
+const board = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.39), new THREE.MeshBasicMaterial({ map: boardTex, transparent: true }));
+board.position.set(0, -0.32, -1.7); stage.add(board);
+let boardKey = '';
+function setBoard(title, color, rows) {
+  const key = title + color + rows.join('|'); if (key === boardKey) return; boardKey = key;
+  const c = boardCanvas.getContext('2d'); c.clearRect(0, 0, 1024, 400);
+  c.fillStyle = 'rgba(18,20,28,0.9)'; c.beginPath(); c.roundRect(4, 4, 1016, 392, 30); c.fill();
+  c.fillStyle = color; c.font = 'bold 58px system-ui, sans-serif'; c.fillText(title, 40, 84);
+  c.fillStyle = '#fff'; c.font = '36px system-ui, sans-serif';
+  rows.forEach((l, i) => c.fillText(l, 40, 156 + i * 56));
+  boardTex.needsUpdate = true;
+}
+
+// ---------- figurer ----------
+const CHARS = [
+  { name: 'Turkis gutt', skin: 0x2fb7a8, shirt: 0xe2a93b, nose: 0xf0705a, hairC: 0x7a3b1d, hair: 'mop', brow: 0x4a2410 },
+  { name: 'Lilla jente', skin: 0xb79be8, shirt: 0x3f9d63, nose: 0xd9408f, hairC: 0xf2c53d, hair: 'pigtails', brow: 0xb8902a },
+  { name: 'Rev', skin: 0xe9792b, jaw: 0xf6efe2, shirt: 0x2f5fae, nose: 0x1a1a1a, hair: 'ears', brow: 0x8a3f10, noseY: 0.012, hd: 0.1 },
+  { name: 'Monster', skin: 0x7b4fd0, shirt: 0x7b4fd0, nose: 0x3ad1c4, hairC: 0x5a35a8, hair: 'horns', brow: 0x2a1650, eyeR: 0.028, fangs: true },
+  { name: 'Gammel gubbe', skin: 0xe0a57c, shirt: 0x6b4a32, nose: 0xd98862, hairC: 0xf4f4f0, hair: 'old', brow: 0xf4f4f0, noseR: 0.026 }
+];
+const G = {
+  top: new THREE.SphereGeometry(1, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2),
+  bot: new THREE.SphereGeometry(1, 40, 20, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+  disc: new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2),
+  ball: new THREE.SphereGeometry(1, 28, 20),
+  cone: new THREE.ConeGeometry(1, 1, 24),
+  cyl: new THREE.CylinderGeometry(1, 1, 1, 20),
+  ring: new THREE.TorusGeometry(1, 0.09, 10, 32),
+  collar: new THREE.TorusGeometry(0.05, 0.014, 12, 32).rotateX(Math.PI / 2),
+  torso: new THREE.LatheGeometry([[0.001, -0.035], [0.034, -0.036], [0.066, -0.05], [0.1, -0.075], [0.11, -0.11], [0.104, -0.2], [0.108, -0.35], [0.125, -0.6]].map(p => new THREE.Vector2(p[0], p[1])), 36)
+};
+const Y = new THREE.Vector3(0, 1, 0), A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), D = new THREE.Vector3(), Q1 = new THREE.Quaternion(), Q2 = new THREE.Quaternion();
+const fwd = new THREE.Vector3();
+function setBone(mesh, a, b, r) {
+  D.copy(b).sub(a); const len = Math.max(1e-4, D.length());
+  mesh.position.copy(a).addScaledVector(D, 0.5); mesh.quaternion.setFromUnitVectors(Y, D.divideScalar(len)); mesh.scale.set(r, len, r);
+}
+class Puppet {
+  constructor(ci) {
+    this.ci = ci; const cfg = CHARS[ci], mats = this.mats = [];
+    const felt = c => { const m = new THREE.MeshPhysicalMaterial({ color: c, roughness: 1, sheen: 1, sheenRoughness: 0.55, sheenColor: new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.45), side: THREE.DoubleSide }); mats.push(m); return m; };
+    const flat = (c, r = 0.5) => { const m = new THREE.MeshStandardMaterial({ color: c, roughness: r, side: THREE.DoubleSide }); mats.push(m); return m; };
+    const mk = (geo, mat, sx, sy, sz, x, y, z, parent) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); parent.add(m); return m; };
+    const skin = felt(cfg.skin), jaw = cfg.jaw ? felt(cfg.jaw) : skin, shirt = cfg.shirt === cfg.skin ? skin : felt(cfg.shirt), hairM = cfg.hairC ? felt(cfg.hairC) : skin;
+    const root = this.root = new THREE.Group(); stage.add(root);
+    const hw = cfg.hw || 0.088, hd = cfg.hd || 0.092, uh = 0.088, lh = 0.042, SPLIT = -0.015, HZ = 0.065;
+    const topY = (x, z) => uh * Math.sqrt(Math.max(0, 1 - (x / hw) ** 2 - (z / hd) ** 2));
+    const frontZ = (x, y) => -hd * Math.sqrt(Math.max(0, 1 - (x / hw) ** 2 - (y / uh) ** 2));
+    // hode
+    const head = this.head = new THREE.Group(); root.add(head);
+    const upper = this.upper = new THREE.Group(), lower = this.lower = new THREE.Group();
+    upper.position.set(0, SPLIT, HZ); lower.position.set(0, SPLIT, HZ); head.add(upper, lower);
+    const ui = new THREE.Group(), li = new THREE.Group(); ui.position.z = li.position.z = -HZ; upper.add(ui); lower.add(li);
+    mk(G.top, skin, hw, uh, hd, 0, 0, 0, ui);
+    mk(G.bot, jaw, hw * 0.975, lh, hd * 0.97, 0, 0, 0, li);
+    const mouth = flat(0x5a0f1e, 1);
+    mk(G.disc, mouth, hw * 0.93, 1, hd * 0.93, 0, -0.0015, 0, ui);
+    mk(G.disc, mouth, hw * 0.91, 1, hd * 0.91, 0, 0.0015, 0, li);
+    mk(G.disc, flat(0x1c0308, 1), 0.045, 1, 0.03, 0, 0.003, 0.045, li);
+    mk(G.ball, flat(0xff7d92, 0.8), 0.04, 0.009, 0.05, 0, 0.005, -0.022, li);
+    // øyne
+    const r = cfg.eyeR || 0.027, ex0 = 0.032, ey0 = 0.05, ez = frontZ(ex0, ey0) + 0.006;
+    const white = flat(0xffffff, 0.35), black = flat(0x101010, 0.3), browM = felt(cfg.brow);
+    this.eyes = []; this.brows = [];
+    for (const sx of [-1, 1]) {
+      const e = new THREE.Group(); e.position.set(sx * ex0, ey0, ez); ui.add(e);
+      mk(G.ball, white, r, r, r, 0, 0, 0, e);
+      const pv = new THREE.Group(); e.add(pv);
+      mk(G.ball, black, r * 0.42, r * 0.42, r * 0.14, 0, 0, -r * 0.92, pv);
+      mk(G.ball, white, r * 0.1, r * 0.1, r * 0.05, r * 0.14, r * 0.16, -r * 1.02, pv);
+      const lid = mk(G.top, skin, r * 1.07, r * 1.07, r * 1.07, 0, 0, 0, e);
+      this.eyes.push({ pv, lid, sx });
+      const b = mk(G.ball, browM, cfg.hair === 'horns' ? 0.03 : 0.022, 0.007, 0.009, sx * ex0, ey0 + r + 0.012, ez - 0.014, ui);
+      b.rotation.z = sx * (cfg.hair === 'horns' ? 0.35 : cfg.hair === 'old' ? -0.2 : -0.1); b.userData.y = b.position.y; this.brows.push(b);
+    }
+    const nr = cfg.noseR || 0.018, ny = cfg.noseY ?? 0.016;
+    mk(G.ball, cfg.nose === 0x1a1a1a ? flat(cfg.nose, 0.3) : felt(cfg.nose), nr, nr * 0.95, nr * 1.15, 0, ny, frontZ(0, ny) - nr * 0.45, ui);
+    // hår og annet
+    let seed = 11 + ci * 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    if (cfg.hair === 'mop') for (let i = 0; i < 26; i++) { const x = (rnd() - 0.5) * 0.15, z = -0.045 + rnd() * 0.12, rr = 0.022 + rnd() * 0.012; mk(G.ball, hairM, rr, rr * 0.9, rr, x, topY(x, z) + 0.004, z, ui); }
+    if (cfg.hair === 'pigtails') {
+      for (let i = 0; i < 22; i++) { const x = (rnd() - 0.5) * 0.15, z = -0.03 + rnd() * 0.1, rr = 0.022 + rnd() * 0.008; mk(G.ball, hairM, rr, rr * 0.8, rr, x, topY(x, z) + 0.002, z, ui); }
+      for (const sx of [-1, 1]) { mk(G.ball, hairM, 0.036, 0.042, 0.036, sx * 0.118, 0.03, 0.02, ui); mk(G.ball, hairM, 0.026, 0.03, 0.026, sx * 0.128, -0.022, 0.02, ui); mk(G.ball, flat(0xe2475f), 0.016, 0.012, 0.016, sx * 0.092, 0.045, 0.02, ui); }
+    }
+    if (cfg.hair === 'ears') for (const sx of [-1, 1]) {
+      const x = sx * 0.052, z = 0.01, e = mk(G.cone, skin, 0.034, 0.085, 0.02, x, topY(x, z) + 0.03, z, ui); e.rotation.z = -sx * 0.22;
+      const inr = mk(G.cone, flat(0x3a2418, 1), 0.02, 0.055, 0.012, x, topY(x, z) + 0.026, z - 0.012, ui); inr.rotation.z = -sx * 0.22;
+    }
+    if (cfg.hair === 'horns') {
+      for (const sx of [-1, 1]) { const x = sx * 0.05, h = mk(G.cone, flat(0xf1e6c4, 0.6), 0.017, 0.07, 0.017, x, topY(x, 0.01) + 0.028, 0.01, ui); h.rotation.z = -sx * 0.45; }
+      for (let i = 0; i < 30; i++) { const a = rnd() * Math.PI * 2, x = Math.cos(a) * hw * (0.55 + rnd() * 0.4), z = 0.01 + Math.sin(a) * hd * 0.6 * rnd() + 0.03, rr = 0.014 + rnd() * 0.012; mk(G.cone, hairM, rr, rr * 3, rr, x, topY(x, z) + rr * 0.6, z, ui).rotation.set((rnd() - 0.5) * 1.2, 0, (rnd() - 0.5) * 1.2); }
+    }
+    if (cfg.fangs) for (const sx of [-1, 1]) mk(G.cone, flat(0xffffff, 0.4), 0.008, 0.022, 0.008, sx * 0.03, -0.011, frontZ(sx * 0.03, 0) + 0.008, ui).rotation.x = Math.PI;
+    if (cfg.hair === 'old') {
+      for (const sx of [-1, 1]) {
+        for (let i = 0; i < 6; i++) { const z = -0.01 + i * 0.016, rr = 0.02 + (i % 2) * 0.006; mk(G.ball, hairM, rr, rr, rr, sx * (hw - 0.004) * Math.sqrt(Math.max(0, 1 - (z / hd) ** 2 - 0.09)), 0.026 + (i % 2) * 0.012, z, ui); }
+        mk(G.ball, hairM, 0.03, 0.011, 0.014, sx * 0.027, 0.003, frontZ(sx * 0.027, 0.003) - 0.004, ui).rotation.z = -sx * 0.25;
+        const g = mk(G.ring, flat(0x2b2b2b, 0.3), r * 1.18, r * 1.18, r * 1.18, sx * ex0, ey0, ez - r * 0.85, ui); g.userData.keep = 1;
+      }
+      mk(G.cyl, flat(0x2b2b2b, 0.3), 0.003, 0.012, 0.003, 0, ey0, ez - r * 0.85, ui).rotation.z = Math.PI / 2;
+    }
+    // kropp
+    const body = this.body = new THREE.Group(); root.add(body);
+    mk(G.cyl, skin, 0.034, 0.08, 0.034, 0, -0.01, 0, body);
+    mk(G.torso, shirt, 1, 1, 0.74, 0, 0, 0, body);
+    if (cfg.shirt !== cfg.skin) mk(G.collar, flat(0xf5f1e6, 0.9), 1, 1, 0.85, 0, -0.04, 0, body);
+    // armer
+    this.arms = [-1, 1].map(side => {
+      const hand = new THREE.Group(); root.add(hand);
+      mk(G.ball, skin, 0.03, 0.038, 0.02, 0, 0.026, 0, hand);
+      mk(G.ball, skin, 0.011, 0.02, 0.011, -side * 0.026, 0.02, -0.006, hand).rotation.z = -side * 0.7;
+      return { side, hand, up: mk(G.cyl, shirt, 1, 1, 1, 0, 0, 0, root), fore: mk(G.cyl, shirt, 1, 1, 1, 0, 0, 0, root), elbow: mk(G.ball, shirt, 0.026, 0.026, 0.026, 0, 0, 0, root), sh: mk(G.ball, shirt, 0.03, 0.03, 0.03, 0, 0, 0, root), tgt: new THREE.Vector3() };
+    });
+    this.base = new THREE.Vector3(); this.init = false;
+  }
+  dispose() { this.root.removeFromParent(); this.mats.forEach(m => m.dispose()); }
+  update(s, dt) {
+    this.root.visible = !!s.on; if (!s.on) { this.init = false; return; }
+    this.head.position.copy(s.p); this.head.quaternion.copy(s.q);
+    this.upper.rotation.x = s.m * 0.2; this.lower.rotation.x = -s.m * 0.62;
+    for (const e of this.eyes) { e.pv.rotation.set(s.ey * 0.4, e.sx * 0.1 - s.ex * 0.5, 0); e.lid.rotation.x = THREE.MathUtils.lerp(0.9 + s.ey * 0.2, -1.35, s.b); }
+    for (const b of this.brows) b.position.y = b.userData.y + s.m * 0.007 + Math.max(0, s.ey) * 0.005;
+    // kroppen henger under hodet og svaier litt etter
+    const neck = A.set(0, -0.045, 0.02).applyQuaternion(s.q).add(s.p);
+    fwd.set(0, 0, -1).applyQuaternion(s.q); const yaw = Math.atan2(-fwd.x, -fwd.z);
+    B.copy(neck); B.y -= 0.4;
+    if (!this.init) this.base.copy(B); else this.base.lerp(B, 1 - Math.exp(-dt * 7));
+    C.copy(neck).sub(this.base).normalize();
+    Q1.setFromUnitVectors(Y, C); Q2.setFromAxisAngle(Y, yaw); const bq = this.body.quaternion.copy(Q1).multiply(Q2);
+    this.body.position.copy(neck);
+    const L1 = 0.125, L2 = 0.125;
+    for (const a of this.arms) {
+      const S = A.set(a.side * 0.098, -0.088, 0).applyQuaternion(bq).add(this.body.position);
+      const ctrl = (s.hOn === 1 && a.side === -1) || (s.hOn === 2 && a.side === 1);
+      if (ctrl) B.copy(s.h); else B.set(a.side * 0.03, -0.235, -0.045).applyQuaternion(bq).add(S);
+      if (!this.init) a.tgt.copy(B); else a.tgt.lerp(B, 1 - Math.exp(-dt * (ctrl ? 30 : 9)));
+      C.copy(a.tgt).sub(S); let d = C.length(); if (d < 1e-4) { C.set(0, -1, 0); d = 1e-4; }
+      C.divideScalar(d); const dd = THREE.MathUtils.clamp(d, 0.03, L1 + L2 - 0.002);
+      const T = B.copy(S).addScaledVector(C, dd);
+      const cosA = (L1 * L1 + dd * dd - L2 * L2) / (2 * L1 * dd), sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+      D.set(a.side * 0.7, -1, 0.6).applyQuaternion(bq); D.addScaledVector(C, -D.dot(C)); if (D.lengthSq() < 1e-8) D.set(a.side, 0, 0); D.normalize();
+      const E = new THREE.Vector3().copy(S).addScaledVector(C, L1 * cosA).addScaledVector(D, L1 * sinA);
+      a.sh.position.copy(S); a.elbow.position.copy(E);
+      setBone(a.up, S, E, 0.027); setBone(a.fore, E, T, 0.024);
+      a.hand.position.copy(T); D.copy(T).sub(E).normalize(); a.hand.quaternion.setFromUnitVectors(Y, D);
+    }
+    this.init = true;
+  }
+}
+const puppets = [null, null];
+function applyState(i, s, dt) {
+  let p = puppets[i];
+  if (!p || p.ci !== s.ch) { if (p) p.dispose(); p = puppets[i] = new Puppet(s.ch); }
+  p.update(s, dt);
+}
+const mkState = () => ({ on: 0, ch: 0, p: new THREE.Vector3(), q: new THREE.Quaternion(), m: 0, b: 0, ex: 0, ey: 0, hOn: 0, h: new THREE.Vector3() });
+const cur = [mkState(), mkState()];
+
+// ---------- opptak: 17 tall per figur per bilde ----------
+const FPS = 30, PF = 17, TAKE_V = 2, FRAME = PF * 2, MAXN = FPS * 300;
+function pack(arr, s) { arr.push(s.on, s.ch, s.p.x, s.p.y, s.p.z, s.q.x, s.q.y, s.q.z, s.q.w, s.m, s.b, s.ex, s.ey, s.hOn, s.h.x, s.h.y, s.h.z); }
+function unpack(d, o, s) { s.on = d[o]; s.ch = d[o + 1] | 0; s.p.set(d[o + 2], d[o + 3], d[o + 4]); s.q.set(d[o + 5], d[o + 6], d[o + 7], d[o + 8]); s.m = d[o + 9]; s.b = d[o + 10]; s.ex = d[o + 11]; s.ey = d[o + 12]; s.hOn = d[o + 13] | 0; s.h.set(d[o + 14], d[o + 15], d[o + 16]); }
+let take = null, rec = null, playing = null, micStream = null;
+const audioEl = new Audio(); let audioURL = null, actx = null, audioDest = null;
+function setTake(t) {
+  take = t;
+  if (audioURL) URL.revokeObjectURL(audioURL); audioURL = null;
+  if (t && t.audio) { audioURL = URL.createObjectURL(t.audio); audioEl.src = audioURL; }
+  updateTakeUI();
+}
+function updateTakeUI() {
+  const has = !!(take && take.n);
+  $('play').disabled = $('video').disabled = !has || renderer.xr.isPresenting;
+  $('play').textContent = playing ? 'Stopp' : 'Spill av';
+  $('takeInfo').textContent = has ? `Opptak: ${(take.n / take.fps).toFixed(1)} sek${take.audio ? ' med lyd' : ' uten lyd'}. Et nytt opptak erstatter dette.` : 'Ingen opptak ennå.';
+}
+function startRec() {
+  if (rec) return; stopPlay();
+  rec = { data: [], n: 0, t0: performance.now(), mr: null, chunks: [] };
+  if (micStream) { try { rec.mr = new MediaRecorder(micStream); rec.mr.ondataavailable = e => { if (e.data.size) rec && rec.chunks.push(e.data); }; rec.mr.start(); } catch (e) { rec.mr = null; } }
+}
+async function stopRec() {
+  if (!rec) return; const r = rec; rec = null;
+  let audio = null;
+  if (r.mr) { await new Promise(res => { r.mr.ondataavailable = e => { if (e.data.size) r.chunks.push(e.data); }; r.mr.onstop = res; try { r.mr.stop(); } catch (e) { res(); } }); if (r.chunks.length) audio = new Blob(r.chunks, { type: r.mr.mimeType }); }
+  if (r.n < FPS / 2) return;
+  const t = { v: TAKE_V, n: r.n, fps: FPS, data: new Float32Array(r.data), audio };
+  setTake(t);
+  try { await dbSet('take', t); } catch (e) { setStatus('Opptaket ligger i minnet, men kunne ikke lagres til neste gang.'); }
+}
+function startPlay(onEnd) {
+  if (!take || rec) return;
+  playing = { t0: performance.now(), onEnd };
+  if (take.audio) { try { audioEl.currentTime = 0; audioEl.play().catch(() => {}); } catch (e) {} }
+  updateTakeUI();
+}
+function stopPlay() {
+  if (!playing) return; const p = playing; playing = null;
+  try { audioEl.pause(); } catch (e) {}
+  if (p.onEnd) p.onEnd(); updateTakeUI();
+}
+
+// ---------- inndata ----------
+const ctrls = [0, 1].map(i => {
+  const c = renderer.xr.getController(i), h = renderer.xr.getHand(i); scene.add(c, h);
+  const o = { c, h, src: null, prev: [] };
+  c.addEventListener('connected', e => { o.src = e.data; o.prev = []; });
+  c.addEventListener('disconnected', () => { o.src = null; });
+  return o;
+});
+const byHand = h => ctrls.find(o => o.src && o.src.handedness === h);
+const btn = (o, i) => { const b = o.src.gamepad && o.src.gamepad.buttons[i]; return b ? b.value || (b.pressed ? 1 : 0) : 0; };
+function edge(o, i) { const now = btn(o, i) > 0.5, was = !!o.prev[i]; o.prev[i] = now; return now && !was; }
+const sInv = new THREE.Matrix4(), sQInv = new THREE.Quaternion(), tv = new THREE.Vector3();
+const blinkT = [3, 4.5];
+// leser hode-stilling fra en kontroller eller en hånd inn i tilstand s
+function readHead(s, o, i, dt) {
+  s.on = 0; s.hOn = 0;
+  if (!o) return false;
+  let m = 0, b = 0, ex = 0, ey = 0;
+  if (o.src.hand) {
+    const j = o.h.joints, w = j['wrist'], th = j['thumb-tip'], ix = j['index-finger-tip'];
+    if (!w || !w.visible || !th || !ix) return false;
+    s.q.copy(w.quaternion); s.p.copy(w.position).add(tv.set(0, 0, -0.1).applyQuaternion(s.q));
+    m = THREE.MathUtils.clamp((th.position.distanceTo(ix.position) - 0.025) / 0.07, 0, 1);
+  } else {
+    if (!o.c.visible || !o.src.gamepad) return false;
+    s.q.copy(o.c.quaternion); s.p.copy(o.c.position).add(tv.set(0, 0.01, -0.06).applyQuaternion(s.q));
+    m = btn(o, 0); b = btn(o, 1) > 0.5 ? 1 : 0;
+    const ax = o.src.gamepad.axes; ex = ax[2] || 0; ey = -(ax[3] || 0);
+  }
+  blinkT[i] -= dt; if (blinkT[i] < -0.12) blinkT[i] = 2.5 + Math.random() * 3.5;
+  if (blinkT[i] < 0) b = 1;
+  s.p.applyMatrix4(sInv); s.q.premultiply(sQInv);
+  s.m += (m - s.m) * Math.min(1, dt * 25); s.b = b; s.ex = ex; s.ey = ey; s.on = 1;
+  return true;
+}
+function handPos(o, out) {
+  if (!o) return false;
+  if (o.src.hand) { const w = o.h.joints['middle-finger-phalanx-proximal'] || o.h.joints['wrist']; if (!w || !w.visible) return false; out.copy(w.position); }
+  else { if (!o.c.visible) return false; out.copy(o.c.position); }
+  out.applyMatrix4(sInv); return true;
+}
+function liveStates(dt) {
+  if (settings.mode === 'one') {
+    const hh = settings.headHand, oh = hh === 'right' ? 'left' : 'right';
+    cur[0].ch = settings.chars[0]; cur[1].on = 0; cur[1].ch = settings.chars[1];
+    if (readHead(cur[0], byHand(hh), 0, dt) && handPos(byHand(oh), cur[0].h)) cur[0].hOn = hh === 'right' ? 1 : 2;
+  } else for (let i = 0; i < 2; i++) { cur[i].ch = settings.chars[i]; readHead(cur[i], byHand(i === 0 ? 'left' : 'right'), i, dt); }
+}
+const EU = new THREE.Euler();
+function idleStates(t) {
+  const one = settings.mode === 'one';
+  for (let i = 0; i < 2; i++) {
+    const s = cur[i]; s.ch = settings.chars[i]; s.on = one && i === 1 ? 0 : 1; s.hOn = 0;
+    s.p.set(one ? 0.03 : (i ? 0.22 : -0.22), 0.2 + Math.sin(t * 1.3 + i * 2) * 0.012, -0.38);
+    s.q.setFromEuler(EU.set(Math.sin(t * 0.9 + i) * 0.06, (one ? 0 : (i ? 1 : -1) * 0.3) + Math.sin(t * 0.7 + i) * 0.18, Math.sin(t * 1.1 + i * 2) * 0.05));
+    s.m = Math.max(0, Math.sin(t * 2.2 + i * 3)) * 0.5; s.b = (t + i * 1.7) % 4 < 0.12 ? 1 : 0; s.ex = Math.sin(t * 0.5 + i) * 0.5; s.ey = 0;
+    if (one && i === 0) { s.hOn = 1; s.h.set(-0.2 + Math.sin(t * 5) * 0.035, 0.2 + Math.cos(t * 5) * 0.012, -0.42); }
+  }
+}
+let placed = false;
+function placeStage() {
+  camera.getWorldPosition(tv); if (tv.y < 0.4) return;
+  fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  stage.position.set(tv.x, tv.y - 0.3, tv.z); stage.rotation.y = Math.atan2(-fwd.x, -fwd.z);
+  placed = true;
+}
+
+// ---------- økt ----------
+async function start(ar) {
+  try {
+    const session = await navigator.xr.requestSession(ar ? 'immersive-ar' : 'immersive-vr', { optionalFeatures: ['local-floor', 'hand-tracking'] });
+    bgXR = ar ? null : new THREE.Color(0x1b1d24);
+    await renderer.xr.setSession(session);
+    placed = false; stopPlay(); updateTakeUI();
+    session.addEventListener('end', async () => { stopPlay(); await stopRec(); updateTakeUI(); setStatus('VR avsluttet.'); });
+  } catch (e) { setStatus('Kunne ikke starte: ' + e.message); }
+}
+$('vr').onclick = () => start(false);
+$('ar').onclick = () => start(true);
+
+let lastT = performance.now(), autoStarted = false;
+const clockStr = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+renderer.setAnimationLoop(() => {
+  const now = performance.now(), dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+  const xr = renderer.xr.isPresenting;
+  if (xr) {
+    if (!placed) { placeStage(); autoStarted = false; }
+    stage.updateMatrixWorld(true); sInv.copy(stage.matrixWorld).invert(); sQInv.copy(stage.quaternion).invert();
+    if (placed && settings.auto && !autoStarted) { autoStarted = true; startRec(); }
+    const L = byHand('left'), R = byHand('right');
+    for (const [o, i] of [[L, 0], [R, 1]]) {
+      if (!o || o.src.hand || !o.src.gamepad) continue;
+      if (edge(o, 4)) { const k = settings.mode === 'one' ? 0 : i; settings.chars[k] = (settings.chars[k] + 1) % CHARS.length; saveSettings(); $('ch' + k).value = settings.chars[k]; }
+      if (edge(o, 5)) { if (i === 1) { rec ? stopRec() : startRec(); } else { playing ? stopPlay() : startPlay(); } }
+      if (edge(o, 3)) { if (i === 0) placeStage(); else { settings.monitor = !settings.monitor; saveSettings(); } }
+    }
+  }
+  // tilstand for dukkene
+  let fromTake = false;
+  if (playing) {
+    const idx = Math.floor((now - playing.t0) / 1000 * take.fps);
+    if (idx >= take.n) stopPlay(); else { unpack(take.data, idx * FRAME, cur[0]); unpack(take.data, idx * FRAME + PF, cur[1]); fromTake = true; }
+  }
+  if (!fromTake) { if (xr) liveStates(dt); else idleStates(now / 1000); }
+  applyState(0, cur[0], dt); applyState(1, cur[1], dt);
+  if (rec) {
+    const want = Math.floor((now - rec.t0) / 1000 * FPS) + 1;
+    while (rec.n < want && rec.n < MAXN) { pack(rec.data, cur[0]); pack(rec.data, cur[1]); rec.n++; }
+    if (rec.n >= MAXN) stopRec();
+  }
+
+  if (xr) {
+    if (rec) setBoard('● TAR OPP  ' + clockStr(rec.n / FPS), '#ff5a5a', ['B: stopp opptaket']);
+    else if (playing) setBoard('▶ Spiller av', '#7fd67f', ['Y: stopp']);
+    else setBoard('Klar', '#f3c969', ['B: start opptak   ·   Y: spill av' + (take ? '' : ' (ingen opptak)'), 'A / X: bytt figur   ·   avtrekker: munn   ·   spak: øyne', 'Venstre spakklikk: flytt scenen hit', 'Høyre spakklikk: speil av/på']);
+    monitor.visible = false; board.visible = false;
+    if (settings.monitor) {
+      const prevRT = renderer.getRenderTarget();
+      renderer.xr.enabled = false; scene.background = BG_AUD;
+      renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, audCam);
+      renderer.xr.enabled = true; renderer.setRenderTarget(prevRT);
+    }
+    monitor.visible = settings.monitor; board.visible = true;
+    scene.background = bgXR;
+    renderer.render(scene, camera);
+  } else {
+    monitor.visible = false; board.visible = false; scene.background = BG_AUD;
+    renderer.render(scene, audCam);
+  }
+});
+
+// ---------- side-UI ----------
+for (const i of [0, 1]) {
+  const sel = $('ch' + i);
+  CHARS.forEach((c, k) => { const o = document.createElement('option'); o.value = k; o.textContent = c.name; sel.append(o); });
+  sel.value = settings.chars[i]; sel.onchange = () => { settings.chars[i] = +sel.value; saveSettings(); };
+}
+$('mode').value = settings.mode; $('mode').onchange = e => { settings.mode = e.target.value; saveSettings(); };
+$('headHand').value = settings.headHand; $('headHand').onchange = e => { settings.headHand = e.target.value; saveSettings(); };
+$('backdrop').value = settings.backdrop; $('backdrop').onchange = e => { settings.backdrop = e.target.value; saveSettings(); drawBackdrop(); };
+$('auto').checked = settings.auto; $('auto').onchange = e => { settings.auto = e.target.checked; saveSettings(); };
+$('mic').onclick = async () => {
+  try { micStream = await navigator.mediaDevices.getUserMedia({ audio: true }); $('micInfo').textContent = 'Mikrofonen er på. Stemmen din tas opp sammen med bevegelsene.'; $('mic').disabled = true; }
+  catch (e) { $('micInfo').textContent = 'Fikk ikke tilgang til mikrofonen: ' + e.message; }
+};
+$('play').onclick = () => { playing ? stopPlay() : startPlay(); };
+$('video').onclick = () => {
+  if (!take || playing) return;
+  const type = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+  if (!type) return setStatus('Denne nettleseren kan ikke lage video.');
+  const stream = renderer.domElement.captureStream(30);
+  if (take.audio) {
+    try {
+      if (!actx) { actx = new AudioContext(); const src = actx.createMediaElementSource(audioEl); src.connect(actx.destination); audioDest = actx.createMediaStreamDestination(); src.connect(audioDest); }
+      actx.resume(); audioDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+    } catch (e) { setStatus('Lyden kunne ikke tas med i videoen.'); }
+  }
+  const chunks = [], mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6e6 });
+  mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  mr.onstop = () => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(chunks, { type }));
+    a.download = 'dukketeater.' + (type.startsWith('video/mp4') ? 'mp4' : 'webm'); document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    $('video').textContent = 'Lag video'; setStatus('Videoen er lastet ned.');
+  };
+  $('video').textContent = 'Lager video …'; setStatus('Spiller gjennom opptaket og tar det opp som video.');
+  mr.start(); startPlay(() => setTimeout(() => mr.stop(), 200));
+};
+
+(async () => {
+  try { const t = await dbGet('take'); if (t && t.n && t.v === TAKE_V) setTake(t); else updateTakeUI(); } catch (e) { updateTakeUI(); }
+  if (!window.isSecureContext) { setStatus('Siden må åpnes via https for at VR skal fungere.'); return; }
+  if (!navigator.xr) { setStatus('WebXR finnes ikke i denne nettleseren. Åpne siden i Quest-nettleseren for å spille.'); return; }
+  const [vr, ar] = await Promise.all([
+    navigator.xr.isSessionSupported('immersive-vr').catch(() => false),
+    navigator.xr.isSessionSupported('immersive-ar').catch(() => false)
+  ]);
+  $('vr').disabled = !vr; $('ar').disabled = !ar;
+  if (!vr && !ar) setStatus('Denne enheten støtter ikke VR. Åpne siden i Quest-nettleseren for å spille.');
+})();
+</script>
+</body>
+</html>
